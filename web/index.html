@@ -81,7 +81,9 @@
 
 <script type="module">
 import { getHeight, getAccount, decodeGm, buildGmInstructionBytes, buildGmInstructionHex, utcDayNumber } from "./thru.js";
-import { preloadWallet, connectWallet, disconnectWallet, signAndSubmit } from "./wallet.js";
+import { preloadWallet, connectWallet, disconnectWallet, signAndSubmit, txExplorerUrl } from "./wallet.js";
+const txLink = (sig) => `<a href="${txExplorerUrl(sig)}" target="_blank" rel="noopener" style="word-break:break-all">${sig}</a> <button type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText('${sig}');this.textContent='Copied \u2713'">Copy tx id</button>`;
+let gmPending = false;
 
 const PROGRAM = "ta_67YaBEGVAEGH0jEOBu_C-k3S_ra_legyiD6R84d83pe";
 const INDEX = "takN3NuhRhEHKxmlNNXay-0iTcKIY2qK9CLoqP-tLl3kAC";
@@ -114,7 +116,7 @@ function render() {
     : "No GMs yet — your first GM starts the streak!";
   $("gm-wallet").textContent = gmToday() ? "✓ GM done today — see you tomorrow!"
     : !connected ? "Connect wallet to say GM" : "☀️ Say GM!";
-  $("gm-wallet").disabled = !!gmToday();
+  $("gm-wallet").disabled = gmPending || !!gmToday();
   const medals = ["🥇", "🥈", "🥉"];
   $("leaderboard").innerHTML = "";
   sorted.slice(0, 8).forEach((e, i) => {
@@ -204,22 +206,29 @@ async function doDisconnect() {
 $("disconnect-wallet").addEventListener("click", doDisconnect);
 
 $("gm-wallet").addEventListener("click", async () => {
+  if (gmPending) return;
   if (!connected) { await startConnect(); return; }
   if (gmToday()) return;
+  gmPending = true;
   $("gm-wallet").disabled = true;
-  $("gm-status").hidden = false; $("gm-status").textContent = "Waiting for wallet approval…";
+  $("gm-status").hidden = false; $("gm-status").textContent = "Waiting for wallet approval… (one approval)";
+  const before = gm?.totalGms ?? 0;
   try {
     const sig = await signAndSubmit({
       programAddress: PROGRAM,
-      instructionBytes: buildGmInstructionBytes(),
+      buildInstruction: (idx) => buildGmInstructionBytes(idx(INDEX)),
       readWriteAddresses: [INDEX], readOnlyAddresses: [],
     });
-    $("gm-status").hidden = false; $("gm-status").textContent = `☀️ GM submitted: ${sig}`;
-    setTimeout(refresh, 4000);
+    $("gm-status").hidden = false;
+    $("gm-status").innerHTML = `☀️ GM confirmed! Tx: ${txLink(sig)}`;
+    for (let i = 0; i < 6 && (gm?.totalGms ?? 0) <= before; i++) {
+      await new Promise((r) => setTimeout(r, 2500)); await refresh();
+    }
   } catch (err) {
     console.error("gm", err);
-    $("gm-status").hidden = false; $("gm-status").textContent = `⚠️ ${err.message}`;
-  } finally { render(); }
+    $("gm-status").hidden = false;
+    $("gm-status").innerHTML = `⚠️ ${err.message}` + (err.signature ? `<br>Tx: ${txLink(err.signature)}` : "");
+  } finally { gmPending = false; render(); }
 });
 
 refresh();
